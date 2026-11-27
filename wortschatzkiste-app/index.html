@@ -173,6 +173,8 @@ body{overflow-x:hidden}
 
 .speak.off{opacity:.55; filter:grayscale(1)}
 
+select.voice-select{width:100%; min-height:50px; padding:8px 12px; font:inherit; font-size:1rem; border:2px solid var(--line); border-radius:14px; background:var(--bg); color:var(--ink)}
+
 /* Konfetti */
 canvas.confetti{position:fixed; inset:0; width:100%; height:100%; pointer-events:none; z-index:50}
 
@@ -1057,6 +1059,16 @@ function renderInfo(){
       </div>
       <div id="videoNote"></div>`
       : `<div class="note info">Das Anleitungs-Video gibt es in der installierten App.</div>`}
+    <section class="panel" id="voicePanel">
+      <h2 style="margin-top:0">🗣️ Stimmen</h2>
+      <p class="muted" style="margin-top:0">Wähle, mit welcher Stimme die App vorliest. Beim Auswählen hörst du sie sofort.</p>
+      ${Object.values(LANGS).map(L => `
+        <label class="field"><span>${L.flag} ${L.name}</span>
+          <select id="voice-${L.key}" class="voice-select" data-lang="${L.key}"></select></label>
+        <button class="btn ghost small voice-test" data-lang="${L.key}" style="margin:-2px 0 14px">▶ Probehören</button>`).join("")}
+      <p class="goal" id="voiceNote"></p>
+      <p class="goal">Schönere Stimmen gibt es kostenlos: <b>Android</b> → Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → Google-Sprachausgabe → Stimmdaten installieren. <b>iPhone/iPad</b> → Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen. Danach die App einmal ganz schließen und neu öffnen.</p>
+    </section>
     <section class="panel">
       <h2 style="margin-top:0">In 9 Schritten</h2>
       <ol class="info-steps">${steps.map(t => `<li>${t}</li>`).join("")}</ol>
@@ -1067,7 +1079,60 @@ function renderInfo(){
     v.parentElement.remove();
     document.getElementById("videoNote").innerHTML = `<div class="note info">Das Video ist gerade nicht erreichbar. ${navigator.onLine ? "" : "Dafür braucht es Internet. "}Die Anleitung darunter funktioniert trotzdem.</div>`;
   });
+  setupVoicePanel();
   window.scrollTo(0, 0);
+}
+
+/* ---------- Stimmen auswählen (wie in der Uhrenkiste) ---------- */
+// Spaß- und Effektstimmen (vor allem Apple) werden nie angeboten oder verwendet
+const FUN_VOICES = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Eddy|Flo|Fred|Good News|Grandma|Grandpa|Hysterical|Jester|Junior|Kathy|Organ|Pipe Organ|Princess|Ralph|Reed|Rocko|Sandy|Shelley|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/i;
+const VOICE_PREF = {
+  en: [/Google UK English Female/i, /Google UK English Male/i, /Daniel/i, /Serena/i, /Kate/i, /Arthur/i],
+  fr: [/Google français/i, /Thomas/i, /Amélie|Amelie/i, /Audrey/i, /Aurélie|Aurelie/i]
+};
+const VOICE_REGION = { en: "en-gb", fr: "fr-fr" };
+const REGION_FLAG = { gb:"🇬🇧", us:"🇺🇸", au:"🇦🇺", ie:"🇮🇪", ca:"🇨🇦", in:"🇮🇳", nz:"🇳🇿", za:"🇿🇦", fr:"🇫🇷", ch:"🇨🇭", be:"🇧🇪" };
+function voicesFor(key){
+  try{
+    return speechSynthesis.getVoices().filter(v => v.lang && v.lang.replace("_", "-").toLowerCase().startsWith(key) && !FUN_VOICES.test(v.name));
+  }catch(e){ return []; }
+}
+function pickVoice(key){
+  const list = voicesFor(key);
+  if(!list.length) return null;
+  const saved = (S.settings.voices || {})[key];
+  let v = saved ? list.find(x => x.voiceURI === saved) : null;
+  for(const r of VOICE_PREF[key] || []){ if(v) break; v = list.find(x => r.test(x.name)); }
+  if(!v) v = list.find(x => x.lang.replace("_", "-").toLowerCase() === VOICE_REGION[key]) || list[0];
+  return v;
+}
+function sampleText(key){ return key === "fr" ? "Bonjour ! Comment ça va aujourd’hui ?" : "Hello! How are you today?"; }
+function setupVoicePanel(){
+  const panel = document.getElementById("voicePanel");
+  if(!panel) return;
+  if(!("speechSynthesis" in window)){ panel.querySelector("#voiceNote").textContent = "Dieser Browser kann leider nicht vorlesen."; return; }
+  const fill = () => {
+    if(!document.body.contains(panel)) return;
+    let missing = [];
+    panel.querySelectorAll(".voice-select").forEach(sel => {
+      const key = sel.dataset.lang, list = voicesFor(key), cur = pickVoice(key);
+      if(!list.length) missing.push(langOf(key).name);
+      const region = v => (v.lang.split(/[-_]/)[1] || "").toLowerCase();
+      const sorted = list.slice().sort((a, b) => (region(a) === VOICE_REGION[key].slice(3) ? 0 : 1) - (region(b) === VOICE_REGION[key].slice(3) ? 0 : 1) || a.name.localeCompare(b.name));
+      sel.innerHTML = sorted.map(v => `<option value="${esc(v.voiceURI)}" ${cur && v.voiceURI === cur.voiceURI ? "selected" : ""}>${REGION_FLAG[region(v)] || "🌐"} ${esc(v.name)}</option>`).join("")
+        || `<option value="">Keine Stimme gefunden</option>`;
+      sel.disabled = !list.length;
+    });
+    panel.querySelector("#voiceNote").textContent = missing.length ? `Auf diesem Gerät wurde keine Stimme für ${missing.join(" und ")} gefunden.` : "";
+  };
+  fill();
+  try{ speechSynthesis.addEventListener("voiceschanged", fill); }catch(e){ speechSynthesis.onvoiceschanged = fill; }
+  panel.querySelectorAll(".voice-select").forEach(sel => sel.onchange = () => {
+    if(!S.settings.voices) S.settings.voices = {};
+    S.settings.voices[sel.dataset.lang] = sel.value; save();
+    speak(sampleText(sel.dataset.lang), langOf(sel.dataset.lang).speech);
+  });
+  panel.querySelectorAll(".voice-test").forEach(b => b.onclick = () => speak(sampleText(b.dataset.lang), langOf(b.dataset.lang).speech));
 }
 
 /* ---------- Gruppe ---------- */
@@ -2328,6 +2393,9 @@ function speak(text, voice){
     if(!("speechSynthesis" in window)) return;
     const u = new SpeechSynthesisUtterance(text);
     u.lang = voice || "en-GB"; u.rate = .9;
+    // gewählte oder beste Stimme für Englisch/Französisch verwenden
+    const key = String(u.lang).slice(0, 2).toLowerCase();
+    if(key === "en" || key === "fr"){ const v = pickVoice(key); if(v){ u.voice = v; u.lang = v.lang; } }
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }catch(e){}
 }
